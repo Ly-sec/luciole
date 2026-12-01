@@ -136,20 +136,20 @@ namespace {
     luciole::ArchiveService service;
     const auto archive = fixture.root / "measured.zip";
     TEST_CHECK(service.compress({location(src)}, location(archive), luciole::ArchiveFormat::Zip));
-    pump.until([&] { return service.totalBytes() > 0; });
+    pump.until([&] { return service.totalBytes() > 0 && service.totalItems() > 0; });
     TEST_CHECK(service.totalBytes() == 1500 && service.totalItems() == 5);
     wait(service, pump);
     TEST_CHECK(!service.error() && service.bytes() == 1500 && service.items() == 5);
     const auto dest = fixture.root / "measured-dest";
     TEST_CHECK(service.extract(location(archive), location(dest)));
-    pump.until([&] { return service.totalBytes() > 0; });
+    pump.until([&] { return service.totalBytes() > 0 && service.totalItems() > 0; });
     TEST_CHECK(service.totalBytes() == 1500 && service.totalItems() == 5);
     wait(service, pump);
     TEST_CHECK(!service.error() && service.bytes() == 1500 && service.completedItems() == service.totalItems());
     // A selection narrows the denominators to the selected entries and their bytes.
     const auto selected = fixture.root / "measured-sel";
     TEST_CHECK(service.extract(location(archive), location(selected), {"measured-src/one.txt"}));
-    pump.until([&] { return service.totalBytes() > 0; });
+    pump.until([&] { return service.totalBytes() > 0 && service.totalItems() > 0; });
     TEST_CHECK(service.totalBytes() == 1000 && service.totalItems() == 1);
     wait(service, pump);
     TEST_CHECK(!service.error() && service.completedItems() == 1);

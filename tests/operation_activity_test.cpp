@@ -1520,7 +1520,9 @@ namespace {
     auto job = workspace.hub.create<luciole::ArchiveService>(workspace.page);
     auto& archive = job->service<luciole::ArchiveService>();
     TEST_CHECK(archive.extract(fixture.at("bulk.tar"), fixture.at("out")));
-    pump.until([&] { return archive.totalBytes() > 0; }); // The denominator lands before payload is written.
+    pump.until([&] {
+      return archive.totalBytes() > 0 && archive.totalItems() > 0;
+    }); // Both denominators land before payload is written.
     std::optional<luciole::JobActivity> live;
     pump.until([&] {
       const auto activities = workspace.hub.activities();

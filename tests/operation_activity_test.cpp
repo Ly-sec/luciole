@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <glib.h>
+#include <optional>
 #include <semaphore>
 #include <stdexcept>
 #include <string_view>
@@ -1235,7 +1236,7 @@ namespace {
         {{fixture.at("success"), fixture.at("missing")}, fixture.at("destination"), luciole::TransferAction::Copy}
     ));
     auto live = workspace.hub.activities();
-    TEST_CHECK(live.size() == 1 && !live[0].finished && live[0].canCancel);
+    TEST_CHECK(live.size() == 1 && !live[0].finished && live[0].canCancel && !live[0].progress);
     pump.until([&] { return service.conflict().has_value(); });
     const auto destination = fixture.root / "destination";
     const auto held = fixture.root / "held-destination";
@@ -1502,6 +1503,59 @@ namespace {
     const auto results = workspace.hub.activities();
     TEST_CHECK(results.size() == 1 && results[0].finished && results[0].state == ActivityState::Cancelled);
   }
+  void meteredArchiveActivity(Pump& pump) {
+    Fixture fixture;
+    {
+      std::ofstream out(fixture.root / "bulk.bin", std::ios::binary);
+      const std::string block(1 << 20, 'B');
+      for (int i = 0; i < 128; ++i) {
+        out << block;
+      }
+    }
+    luciole::ArchiveService writer;
+    TEST_CHECK(writer.compress({fixture.at("bulk.bin")}, fixture.at("bulk.tar"), luciole::ArchiveFormat::Tar));
+    pump.until([&] { return !writer.busy(); });
+    TEST_CHECK(!writer.error());
+    Workspace workspace;
+    auto job = workspace.hub.create<luciole::ArchiveService>(workspace.page);
+    auto& archive = job->service<luciole::ArchiveService>();
+    TEST_CHECK(archive.extract(fixture.at("bulk.tar"), fixture.at("out")));
+    pump.until([&] { return archive.totalBytes() > 0; }); // The denominator lands before payload is written.
+    std::optional<luciole::JobActivity> live;
+    pump.until([&] {
+      const auto activities = workspace.hub.activities();
+      if (!activities.empty() && activities.front().progress) {
+        live = activities.front();
+        return true;
+      }
+      return !archive.busy();
+    });
+    TEST_CHECK(live && live->progress >= 0.0F && live->progress <= 1.0F);
+    TEST_CHECK(live && !live->progressText.empty() && live->detailLeft.contains(" of "));
+    TEST_CHECK(live && live->statusRight.contains("Extracting"));
+    pump.until([&] { return !archive.busy(); });
+    TEST_CHECK(!archive.error() && fs::exists(fixture.root / "out/bulk.bin"));
+    auto batchJob = workspace.hub.create<luciole::ArchiveService>(workspace.page);
+    auto& batch = batchJob->service<luciole::ArchiveService>();
+    fs::create_directory(fixture.root / "batch-out");
+    TEST_CHECK(batch.extractMany({fixture.at("bulk.tar")}, fixture.at("batch-out")));
+    std::optional<luciole::JobActivity> batchMid;
+    pump.until([&] {
+      if (batch.totalBytes() > 0) {
+        for (const auto& activity : workspace.hub.activities()) {
+          if (activity.id == batchJob->id()) {
+            batchMid = activity;
+          }
+        }
+        return true;
+      }
+      return !batch.busy();
+    });
+    // A batch row keeps the per-archive fraction even while its running child publishes byte meters.
+    TEST_CHECK(batchMid && batchMid->detailLeft.empty() && batchMid->statusRight.empty() && batchMid->progress);
+    pump.until([&] { return !batch.busy(); });
+    TEST_CHECK(!batch.error() && fs::exists(fixture.root / "batch-out/bulk/bulk.bin"));
+  }
   void cancelledPacedTransferCleanup(Pump& pump) {
     Fixture fixture;
     {
@@ -1609,6 +1663,7 @@ int main(int argc, char** argv) {
   conflictCancelAndRehome(pump);
   historyAndInspection(pump);
   cancelledArchive(pump);
+  meteredArchiveActivity(pump);
   batchArchiveActivity(pump);
   preparedJobCompletion(pump);
   boundedReports(pump);

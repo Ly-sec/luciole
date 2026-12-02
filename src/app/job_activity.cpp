@@ -534,10 +534,12 @@ namespace {
         const auto totalItems = service.totalItems();
         if (totalBytes || totalItems) {
           activity.statusRight = phaseLabel;
-          const bool surpassed = totalBytes && service.bytes() > totalBytes;
+          // One sample, so the surpassed check, text and fraction agree while the worker keeps counting.
+          const auto bytes = service.bytes();
+          const bool surpassed = totalBytes && bytes > totalBytes;
           std::string left = totalBytes && !surpassed
-              ? compactBytesText(service.bytes(), totalBytes, false)
-              : i18n::tr("app.job-activity.size-transferred", "size", sizeText(service.bytes()));
+              ? compactBytesText(bytes, totalBytes, false)
+              : i18n::tr("app.job-activity.size-transferred", "size", sizeText(bytes));
           if (totalItems) {
             const auto done = std::min(
                 phase == luciole::ArchivePhase::Compressing ? service.items() : service.completedItems(), totalItems
@@ -547,10 +549,9 @@ namespace {
           }
           activity.detailLeft = std::move(left);
           if (totalBytes && !surpassed) {
-            const float ratio =
-                std::clamp(static_cast<float>(service.bytes()) / static_cast<float>(totalBytes), 0.0F, 1.0F);
+            const float ratio = std::clamp(static_cast<float>(bytes) / static_cast<float>(totalBytes), 0.0F, 1.0F);
             activity.progress = ratio;
-            activity.progressText = percentText(ratio, service.bytes() >= totalBytes);
+            activity.progressText = percentText(ratio, bytes >= totalBytes);
           }
         }
       }

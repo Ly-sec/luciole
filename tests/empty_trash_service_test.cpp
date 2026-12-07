@@ -118,12 +118,14 @@ namespace {
         std::ranges::find(session.snapshot().entries, std::string("selected"), &luciole::DirectoryEntry::name);
     TEST_CHECK(found != session.snapshot().entries.end());
     // Freeze the entry: asynchronous session updates can replace its storage.
-    const auto selected = *found; // NOLINT(performance-unnecessary-copy-initialization)
+    auto selected = *found;
     luciole::EmptyTrashService service;
     TEST_CHECK(service.prepareDeletion({selected}));
     pump.until([&] { return !service.busy(); });
     TEST_CHECK(service.canEmpty() && read(folder / "nested/file") == "delete");
     service.cancel();
+    // Exercise explicit deletion without confirmation independently of the scratch filesystem's Trash support.
+    selected.access.trash = true;
     TEST_CHECK(service.deleteSelection({selected}));
     service.cancel();
     pump.until([&] { return !service.busy(); });
@@ -310,7 +312,9 @@ namespace {
     const auto found =
         std::ranges::find(session.snapshot().entries, std::string("selected"), &luciole::DirectoryEntry::name);
     TEST_CHECK(found != session.snapshot().entries.end());
-    const auto selected = *found; // NOLINT(performance-unnecessary-copy-initialization)
+    auto selected = *found;
+    // Exercise the immediate worker path even when the isolated mount namespace has no Trash.
+    selected.access.trash = true;
     luciole::EmptyTrashService service;
     TEST_CHECK(service.deleteSelection({selected}));
     pump.until([&] { return !service.busy(); });
@@ -321,7 +325,8 @@ namespace {
     const auto emptyFound =
         std::ranges::find(session.snapshot().entries, std::string("empty-mounted"), &luciole::DirectoryEntry::name);
     TEST_CHECK(emptyFound != session.snapshot().entries.end());
-    const auto emptySelected = *emptyFound; // NOLINT(performance-unnecessary-copy-initialization)
+    auto emptySelected = *emptyFound;
+    emptySelected.access.trash = true;
     TEST_CHECK(service.deleteSelection({emptySelected}));
     pump.until([&] { return !service.busy(); });
     TEST_CHECK(service.snapshot().results.front().outcome != Outcome::Deleted && fs::exists(emptyMount));

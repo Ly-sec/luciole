@@ -134,6 +134,31 @@ namespace {
     TEST_CHECK(!fs::exists(folder) && read(fixture.root / "keep") == "preserve");
     TEST_CHECK(service.snapshot().results.size() == 1 && service.snapshot().results[0].outcome == Outcome::Deleted);
   }
+  void unavailableTrashRequiresConfirmation(Pump& pump) {
+    Fixture fixture;
+    const auto file = fixture.root / "no-trash.txt";
+    write(file, "preserved until confirmation");
+    luciole::DirectorySession session;
+    session.open(luciole::Location::fromPath(fixture.root.native()));
+    pump.until([&] { return session.snapshot().status != luciole::DirectoryStatus::Loading; });
+    const auto found =
+        std::ranges::find(session.snapshot().entries, std::string("no-trash.txt"), &luciole::DirectoryEntry::name);
+    TEST_CHECK(found != session.snapshot().entries.end());
+    auto selected = *found;
+    selected.access.trash = false;
+    luciole::EmptyTrashService service;
+    TEST_CHECK(!service.deleteSelection({selected}));
+    TEST_CHECK(service.prepareDeletion({selected}));
+    pump.until([&] { return !service.busy(); });
+    TEST_CHECK(service.canEmpty() && fs::exists(file));
+    service.cancel();
+    TEST_CHECK(!service.canEmpty() && fs::exists(file));
+    TEST_CHECK(service.prepareDeletion({selected}));
+    pump.until([&] { return !service.busy(); });
+    TEST_CHECK(service.empty());
+    pump.until([&] { return !service.busy(); });
+    TEST_CHECK(service.snapshot().results.front().outcome == Outcome::Deleted && !fs::exists(file));
+  }
   void unreadableNativeDeletion(Pump& pump) {
     const auto selected = [](const fs::path& path) {
       const auto location = luciole::Location::fromPath(path.native());
@@ -604,6 +629,7 @@ int main(int argc, char** argv) {
     } else {
       TEST_CHECK(argc == 1);
       nativeDeletion(pump);
+      unavailableTrashRequiresConfirmation(pump);
       unreadableNativeDeletion(pump);
       queriedNativeDeletion(pump);
       unavailableAndLifetime(pump);

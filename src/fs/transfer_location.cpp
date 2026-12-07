@@ -64,9 +64,7 @@ namespace {
     if (path.empty()) {
       path = "/";
     }
-    if (path.size() > 1 && path.ends_with('/')) {
-      path.pop_back();
-    }
+    // Validate separators before removing the optional trailing slash.
     if (!path.starts_with('/')
         || path.contains("//")
         || path.contains("/./")
@@ -74,6 +72,9 @@ namespace {
         || path.contains("/../")
         || path.ends_with("/..")) {
       return {};
+    }
+    if (path.size() > 1 && path.ends_with('/')) {
+      path.pop_back();
     }
     return AfcPlace{g_uri_get_host(uri.get()), std::move(path), port};
   }

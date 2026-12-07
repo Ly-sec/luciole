@@ -1241,6 +1241,14 @@ namespace {
     TEST_CHECK(!transferLocationSupported(media) && transferDestinationSupported(media));
     TEST_CHECK(!transferLocationSupported(documents) && !transferDestinationSupported(documents));
     TEST_CHECK(!transferLocationSupported(app) && transferDestinationSupported(app));
+    // Different separator spellings of a Documents root must never turn it into a source item.
+    for (const char* suffix : {"/", "//", "///"}) {
+      TEST_CHECK(!transferLocationSupported(Location::fromUri(app.uri() + suffix)));
+    }
+    TEST_CHECK(transferDestinationSupported(Location::fromUri(app.uri() + "/")));
+    const auto folder = app.child("folder");
+    TEST_CHECK(transferLocationSupported(Location::fromUri(folder.uri() + "/")));
+    TEST_CHECK(transferLocationsEqual(folder, Location::fromUri(folder.uri() + "/")));
     TEST_CHECK(!transferSupported(app, local) && !transferSupported(media, local));
     TEST_CHECK(!transferSupported(local, documents));
     TEST_CHECK(transferLocationSupported(item) && transferDestinationSupported(item));

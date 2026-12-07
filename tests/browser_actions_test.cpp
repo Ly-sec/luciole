@@ -646,8 +646,8 @@ namespace {
       check(location, false, true, false, false, false, true);
     }
     for (const char* uri :
-         {"mtp://Phone/Storage", "gphoto2://Camera/Storage", "afc://Phone:3/org.App", "smb://host/share",
-          "https://host/alpha.txt", "network:///alpha.txt"}) {
+         {"mtp://Phone/Storage", "gphoto2://Camera/Storage", "afc://Phone:3/org.App", "afc://Phone:3/org.App/",
+          "afc://Phone:3/org.App//", "smb://host/share", "https://host/alpha.txt", "network:///alpha.txt"}) {
       check(luciole::Location::fromUri(uri), false, true, true, false, false, true);
     }
     check(

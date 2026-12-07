@@ -893,6 +893,7 @@
     },
     "kind": {
       "archive": "Archive operation",
+      "archive-drag": "Prepare archive drag",
       "batch-rename": "Batch rename",
       "copy": "Copy files",
       "create-document": "Create document",

@@ -1081,6 +1081,17 @@ struct luciole::ProviderTransfer::State {
     return true;
   }
 
+  void validateDeviceMoveSource(const Node& node, TransferAction action) {
+    if (action == TransferAction::Move
+        && transferDeviceDestination(node.parent)
+        && transferDeviceSource(node.source)
+        && (node.source.parent()->isDeviceRoot()
+            || (g_file_info_has_attribute(node.captured.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE)
+                && !g_file_info_get_attribute_boolean(node.captured.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE)))) {
+      fail(FileErrorKind::Denied, "transfer.provider.device-source-protected");
+    }
+  }
+
   void execute(
       Node& node, const CancelToken& token, std::atomic<std::uint64_t>& bytes, const Choose& choose,
       transfer::Work* nativeCopies, transfer::Writeback& writeback, bool retry, unsigned depth = 0
@@ -1115,14 +1126,7 @@ struct luciole::ProviderTransfer::State {
           node.captured = std::move(source);
         }
       }
-      if (action == TransferAction::Move
-          && transferDeviceDestination(node.parent)
-          && transferDeviceSource(node.source)
-          && (node.source.parent()->isDeviceRoot()
-              || (g_file_info_has_attribute(node.captured.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE)
-                  && !g_file_info_get_attribute_boolean(node.captured.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE)))) {
-        fail(FileErrorKind::Denied, "transfer.provider.device-source-protected");
-      }
+      validateDeviceMoveSource(node, action);
       auto parent = info(node.parent, token, false, node.parent.isAdmin());
       if (g_file_info_get_file_type(parent.get()) != G_FILE_TYPE_DIRECTORY
           || (readIsSymlink(parent.get()) && !node.parent.isAdmin())) {

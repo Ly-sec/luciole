@@ -935,6 +935,79 @@ namespace {
       TEST_CHECK(retired.size() == static_cast<std::size_t>(mode + 2) && !retired.back());
     }
   }
+  void testDeferredDragFinishedEarly() {
+    unsigned finished = 0;
+    std::vector<bool> retired;
+    std::vector<FileDragReply> replies;
+    ClipboardPeer peer;
+    auto owner = std::make_shared<int>(0);
+    const std::weak_ptr<int> lifetime = owner;
+    TEST_CHECK(peer.beginDeferredDrag(
+        [owner, &replies](FileDragReply reply) {
+          TEST_CHECK(owner);
+          replies.push_back(std::move(reply));
+        },
+        [&] { ++finished; }, [&](bool dropped) { retired.push_back(dropped); }
+    ));
+    owner.reset();
+    peer.until([&] { return peer.outgoingDrag(); });
+    const auto first = peer.requestDragData();
+    const auto second = peer.requestDragData();
+    peer.until([&] { return replies.size() == 2; });
+    peer.performOutgoingDrop();
+    peer.finishOutgoingDrop();
+    peer.until([&] { return finished == 1; });
+    peer.pump();
+    // Finishing the wire drag does not cancel already-requested asynchronous file preparation.
+    TEST_CHECK(retired.empty() && !lifetime.expired());
+    char byte = 0;
+    TEST_CHECK(::read(first, &byte, 1) < 0 && errno == EAGAIN);
+    peer.clipboard().cancelDrag();
+    TEST_CHECK(retired.empty());
+    const auto files = payload();
+    const auto encoded = encodeFilePayload(files, kUriListMime);
+    TEST_CHECK(encoded);
+    replies[0](files);
+    TEST_CHECK(peer.readDragData(first) == *encoded);
+    TEST_CHECK(retired.empty() && !lifetime.expired());
+    TEST_CHECK(::read(second, &byte, 1) < 0 && errno == EAGAIN);
+    replies[1](files);
+    TEST_CHECK(peer.readDragData(second) == *encoded);
+    peer.until([&] { return !peer.outgoingDrag(); });
+    TEST_CHECK(finished == 1 && retired == std::vector<bool>{true} && lifetime.expired());
+  }
+  void testDeferredDragAfterFinishCancellation() {
+    for (int mode = 0; mode < 3; ++mode) {
+      ClipboardPeer peer;
+      std::vector<FileDragReply> replies;
+      std::vector<bool> retired;
+      unsigned finished = 0;
+      TEST_CHECK(peer.beginDeferredDrag(
+          [&](FileDragReply reply) { replies.push_back(std::move(reply)); }, [&] { ++finished; },
+          [&](bool dropped) { retired.push_back(dropped); }
+      ));
+      peer.until([&] { return peer.outgoingDrag(); });
+      const auto fd = peer.requestDragData();
+      peer.until([&] { return replies.size() == 1; });
+      peer.performOutgoingDrop();
+      peer.finishOutgoingDrop();
+      peer.until([&] { return finished == 1; });
+      peer.pump();
+      TEST_CHECK(retired.empty());
+      if (mode == 0) {
+        replies[0](std::nullopt);
+      } else if (mode == 1) {
+        peer.clipboard().cancelDrag(true);
+      } else {
+        peer.closeClipboard();
+      }
+      TEST_CHECK(peer.readDragData(fd).empty());
+      // Failure or explicit teardown still retires the source and invalidates any stale reply.
+      replies[0](payload());
+      peer.until([&] { return !peer.outgoingDrag(); });
+      TEST_CHECK(finished == 1 && retired == std::vector<bool>{true});
+    }
+  }
   void testMoveOnlyDrops() {
     constexpr auto copy = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, move = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE,
                    ask = WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
@@ -988,6 +1061,8 @@ namespace {
 int main() {
   try {
     testDeferredDragSource();
+    testDeferredDragFinishedEarly();
+    testDeferredDragAfterFinishCancellation();
     testDelayedFileOffer();
     testDropReadLifetimes();
     testDeferredExtractionDrops();

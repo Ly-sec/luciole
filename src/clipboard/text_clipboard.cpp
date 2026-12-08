@@ -202,6 +202,7 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
     std::unordered_map<std::string, std::string> data;
     bool drag = false;
     bool dropped = false;
+    bool wireFinished = false;
     std::unique_ptr<DragIcon> icon = nullptr;
     std::function<void()> finished;
     std::optional<FilePayload> files;
@@ -382,6 +383,27 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
       finished();
     }
   }
+  void dropPerformed(wl_data_source* source) {
+    if (const auto found = sources.find(source); found != sources.end()) {
+      found->second.dropped = true;
+      found->second.icon.reset();
+      auto finished = std::exchange(found->second.finished, {});
+      if (finished) {
+        finished();
+      }
+    }
+  }
+  void finishDrop(wl_data_source* source) {
+    dropPerformed(source);
+    if (const auto found = sources.find(source); found != sources.end()) {
+      found->second.wireFinished = true;
+      // A receiver can finish the wire exchange while a requested export is still preparing its files.
+      // Keep the request owner and its reply pipes alive until every accepted request has completed.
+      if (found->second.pendingFiles.empty()) {
+        retireSource(source);
+      }
+    }
+  }
   wl_data_source* source(Source value) {
     auto* source = wl_data_device_manager_create_data_source(manager);
     sources.emplace(source, std::move(value));
@@ -398,7 +420,10 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
             [](void* data, wl_data_source* source, const char* mime, int fd) {
               auto& state = *static_cast<State*>(data);
               const auto found = state.sources.find(source);
-              if (found == state.sources.end() || !mime || !found->second.data.contains(mime)) {
+              if (found == state.sources.end()
+                  || found->second.wireFinished
+                  || !mime
+                  || !found->second.data.contains(mime)) {
                 ::close(fd);
                 return;
               }
@@ -418,7 +443,12 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
                       self->send(std::exchange(pipe->fd, -1), std::move(*bytes));
                     }
                   }
-                  std::erase(self->sources.at(source).pendingFiles, pipe);
+                  auto& outgoing = self->sources.at(source);
+                  std::erase(outgoing.pendingFiles, pipe);
+                  if (outgoing.wireFinished && outgoing.pendingFiles.empty()) {
+                    // send() owns the descriptor and encoded bytes independently of the source.
+                    self->retireSource(source);
+                  }
                 });
                 return;
               }
@@ -433,23 +463,12 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
               }
               state.retireSource(source);
             },
-        .dnd_drop_performed =
-            [](void* data, wl_data_source* source) {
-              auto& state = *static_cast<State*>(data);
-              if (const auto found = state.sources.find(source); found != state.sources.end()) {
-                found->second.dropped = true;
-                found->second.icon.reset();
-                auto finished = std::exchange(found->second.finished, {});
-                if (finished) {
-                  finished();
-                }
-              }
-            },
+        .dnd_drop_performed = [](void* data,
+                                 wl_data_source* source) { static_cast<State*>(data)->dropPerformed(source); },
         .dnd_finished =
             [](void* data, wl_data_source* source) {
               // URI destinations own filesystem moves. Never delete on finish too.
-              auto& state = *static_cast<State*>(data);
-              state.retireSource(source);
+              static_cast<State*>(data)->finishDrop(source);
             },
         .action =
             [](void* data, wl_data_source* source, std::uint32_t action) {

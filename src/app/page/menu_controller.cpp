@@ -45,12 +45,11 @@ using Action = luciole::BrowserAction;
 namespace {
   // File menu entries that are not browser actions.
   enum FileMenuId : std::uint16_t {
-    NewTab = 9000,
+    NewTab = luciole::kBrowserActionCount,
     OtherPane,
     NewWindow,
     CopyToOther,
     MoveToOther,
-    ClosePane,
     PasteInto,
     OpenIn,
     CopyLocation,
@@ -113,13 +112,7 @@ std::vector<ContextMenuControlEntry> MenuController::folderMenuEntries(const luc
     addSeparator(entries);
   }
   if (m_page.hasOtherPane()) {
-    auto shortcut = luciole::keybindShortcutLabel(luciole::KeybindCommand::ClosePane);
-    entries.push_back(
-        {.id = ClosePane,
-         .label = i18n::tr("actions.menu.close-pane"),
-         .glyph = "layout-sidebar-right",
-         .shortcut = shortcut.empty() ? std::nullopt : std::optional(std::move(shortcut))}
-    );
+    add(Action::ClosePane);
   }
   add(Action::Terminal);
   add(Action::DiskUsage);
@@ -394,9 +387,7 @@ void MenuController::openFileMenu(std::optional<luciole::EntryId> id, float x, f
   showContextMenu(
       std::move(entries),
       [this, request](int action) {
-        if (action == ClosePane) {
-          m_page.requestWorkspace(WorkspaceCommand::ClosePane, std::nullopt, std::nullopt);
-        } else if (action == PasteInto) {
+        if (action == PasteInto) {
           if (m_page.requestCurrent(request, luciole::ActionScope::Targets) && !m_page.operationsBusy()) {
             m_transferController.pasteInto(request);
           }
@@ -1198,28 +1189,14 @@ void MenuController::openMenu() {
     m_page.dismissPopup();
     return;
   }
-  std::vector<ContextMenuControlEntry> entries{
-      {.id = 9000,
-       .label = i18n::tr("actions.menu.new-tab"),
-       .glyph = "plus",
-       .shortcut = luciole::keybindShortcutOptionalLabel(luciole::KeybindCommand::NewTab)},
-  };
-  if (!m_page.settings().singleWindow) {
-    entries.push_back(
-        {.id = 9001,
-         .label = i18n::tr("actions.menu.new-window"),
-         .glyph = "device-desktop",
-         .shortcut = luciole::keybindShortcutOptionalLabel(luciole::KeybindCommand::NewWindow)}
-    );
-  }
-  entries.push_back(
-      {.id = 9002,
-       .label = i18n::tr("actions.menu.split-view"),
-       .glyph = "columns",
-       .shortcut = luciole::keybindShortcutOptionalLabel(luciole::KeybindCommand::SplitView)}
-  );
-  entries.push_back({.label = "", .separator = true});
   const auto request = m_page.actionRequest(true);
+  std::vector<ContextMenuControlEntry> entries;
+  entries.push_back(actionEntry(Action::NewTab, request));
+  if (!m_page.settings().singleWindow) {
+    entries.push_back(actionEntry(Action::NewWindow, request));
+  }
+  entries.push_back(actionEntry(Action::SplitView, request));
+  addSeparator(entries);
   entries.push_back(actionEntry(Action::Undo, request));
   entries.push_back(actionEntry(Action::Redo, request));
   addSeparator(entries);
@@ -1247,24 +1224,11 @@ void MenuController::openMenu() {
   entries.push_back(actionEntry(Action::KeyboardShortcuts, request));
   entries.push_back(actionEntry(Action::About, request));
   entries.push_back({.label = "", .separator = true});
-  entries.push_back(
-      {.id = 9003,
-       .label = i18n::tr("actions.menu.close-window"),
-       .glyph = "x",
-       .shortcut = luciole::keybindShortcutOptionalLabel(luciole::KeybindCommand::CloseWindow)}
-  );
+  entries.push_back(actionEntry(Action::CloseWindow, request));
   showContextMenu(
       std::move(entries),
       [this, request](int id) {
-        if (id >= 9000) {
-          m_page.requestWorkspace(
-              id == 9000       ? WorkspaceCommand::NewTab
-                  : id == 9001 ? WorkspaceCommand::NewWindow
-                  : id == 9002 ? WorkspaceCommand::Split
-                               : WorkspaceCommand::CloseWindow,
-              std::nullopt, std::nullopt
-          );
-        } else if (const auto action = luciole::ActionRegistry::fromMenuId(id)) {
+        if (const auto action = luciole::ActionRegistry::fromMenuId(id)) {
           m_page.dispatchAction(*action, request);
         }
       },

@@ -1992,6 +1992,21 @@ void BrowserPage::runAction(
       }},
       {Action::DiskUsage,
        [](BrowserPage& page, const Call& call) { page.m_diskUsageController.open(*call.request.folder); }},
+      {Action::NewTab, [](BrowserPage& page, const Call&) {
+        page.requestWorkspace(WorkspaceCommand::NewTab, std::nullopt, std::nullopt);
+      }},
+      {Action::NewWindow, [](BrowserPage& page, const Call&) {
+        page.requestWorkspace(WorkspaceCommand::NewWindow, std::nullopt, std::nullopt);
+      }},
+      {Action::SplitView, [](BrowserPage& page, const Call&) {
+        page.requestWorkspace(WorkspaceCommand::Split, std::nullopt, std::nullopt);
+      }},
+      {Action::CloseWindow, [](BrowserPage& page, const Call&) {
+        page.requestWorkspace(WorkspaceCommand::CloseWindow, std::nullopt, std::nullopt);
+      }},
+      {Action::ClosePane, [](BrowserPage& page, const Call&) {
+        page.requestWorkspace(WorkspaceCommand::ClosePane, std::nullopt, std::nullopt);
+      }},
       {Action::KeyboardShortcuts, [](BrowserPage& page, const Call&) { page.m_shortcutsController.open(); }},
   });
   static_assert(luciole::actionTableInOrder(kHandlers));

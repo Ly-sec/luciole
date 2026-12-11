@@ -6,6 +6,7 @@
 #include "clipboard/text_clipboard.h"
 #include "i18n/i18n.h"
 #include "platform/desktop_integration.h"
+#include "render/animation/animation_manager.h"
 #include "render/scene/input_dispatcher.h"
 #include "ui/builders.h"
 #include "ui/controls/operations_view.h"
@@ -144,6 +145,50 @@ void OperationsController::showButtonSpinner(bool spinning) {
   }
 }
 
+void OperationsController::pulseButton() {
+  auto* animations = m_button->animationManager();
+  if (m_view || !m_button->visible() || m_button->width() <= 0.0F || animations == nullptr) {
+    return;
+  }
+  constexpr float kRingMs = 900.0F;
+  constexpr float kStaggerMs = 260.0F;
+  // Grown by size, not scale, so the outline stays thin and its corners stay concentric with the button's.
+  constexpr float kSpread = 9.0F;
+  for (int ring = 0; ring < 2; ++ring) {
+    auto* box = static_cast<Box*>(m_button->addChild(
+        ui::box(
+            {.border = colorSpecFromRole(ColorRole::Primary),
+             .borderWidth = 1.5F,
+             .styleRadius = Style::radiusMd,
+             .opacity = 0.0F}
+        )
+    ));
+    box->setParticipatesInLayout(false);
+    box->setHitTestVisible(false);
+    const float delay = kStaggerMs * static_cast<float>(ring);
+    const float total = kRingMs + delay;
+    // One timeline per ring, idle for its stagger, so every ring removes itself when its own run ends.
+    animations->animate(
+        0.0F, total, total, Easing::Linear,
+        [this, box, delay](float elapsed) {
+          const float t = std::clamp((elapsed - delay) / kRingMs, 0.0F, 1.0F);
+          const float eased = applyEasing(Easing::EaseOutCubic, t);
+          const float spread = kSpread * eased;
+          box->setPosition(-spread, -spread);
+          box->setSize(m_button->width() + 2 * spread, m_button->height() + 2 * spread);
+          box->setStyleRadius(Style::radiusMd + spread);
+          box->setOpacity(t <= 0.0F ? 0.0F : 0.9F * (1.0F - eased));
+          m_page.surface().requestRedraw();
+        },
+        [this, box] {
+          (void)m_button->removeChild(box);
+          m_page.surface().requestRedraw();
+        },
+        box
+    );
+  }
+}
+
 void OperationsController::onFrame() {
   if (!m_button || !std::exchange(m_dirty, false)) {
     return;
@@ -175,6 +220,21 @@ void OperationsController::onFrame() {
     m_button->setParticipatesInLayout(shown);
   }
   showButtonProgress(m_button->visible() ? luciole::runningProgress(activities) : std::nullopt);
+  // A job still running after a short while pulses the button once; quick jobs finish unnoticed, as they should.
+  std::uint64_t newest = 0;
+  for (const auto& item : activities) {
+    if (!item.finished) {
+      newest = std::max(newest, item.id);
+    }
+  }
+  if (newest > m_pulsedJob) {
+    m_pulsedJob = newest;
+    m_pulseDelay.start(std::chrono::milliseconds(700), [this] {
+      if (std::ranges::any_of(m_hub.activities(), [](const auto& item) { return !item.finished; })) {
+        pulseButton();
+      }
+    });
+  }
   if (m_view) {
     m_count = activities.size();
     m_clear->setEnabled(std::ranges::any_of(activities, [](const auto& item) { return item.finished; }));

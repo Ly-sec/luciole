@@ -60,6 +60,10 @@ namespace {
   // Fits a glyph, "Other Pane" and "Ctrl+Alt+Enter" without clipping the shortcut.
   constexpr float kOpenInSubmenuWidth = 240.0F;
 
+  ContextMenuControlEntry openInEntry() {
+    return {.id = OpenIn, .label = i18n::tr("actions.menu.open-in"), .hasSubmenu = true, .glyph = "folders"};
+  }
+
   // Appends a separator unless `entries` is empty or already ends with one.
   void addSeparator(std::vector<ContextMenuControlEntry>& entries) {
     if (!entries.empty() && !entries.back().separator) {
@@ -189,9 +193,7 @@ MenuController::recentItemMenuEntries(const luciole::ActionRequest& request) con
   if (single != nullptr) {
     add(Action::QuickPreview);
     if (single->isFolderLink()) {
-      entries.push_back(
-          {.id = OpenIn, .label = i18n::tr("actions.menu.open-in"), .hasSubmenu = true, .glyph = "folders"}
-      );
+      entries.push_back(openInEntry());
     }
   }
   addSeparator(entries);
@@ -248,9 +250,7 @@ std::vector<ContextMenuControlEntry> MenuController::itemMenuEntries(const lucio
     add(Action::QuickPreview);
   }
   if (singleFolder) {
-    entries.push_back(
-        {.id = OpenIn, .label = i18n::tr("actions.menu.open-in"), .hasSubmenu = true, .glyph = "folders"}
-    );
+    entries.push_back(openInEntry());
     if (!trash) {
       add(Action::TargetTerminal);
     }
@@ -421,7 +421,15 @@ void MenuController::openFileMenu(std::optional<luciole::EntryId> id, float x, f
           row, entryId, [this, request] { m_programs.scripts(request); }, [this] { m_programs.closeScripts(); }
       );
     } else if (entryId == OpenIn) {
-      m_submenus.attach(row, entryId, [this, request] { showOpenInMenu(request); });
+      m_submenus.attach(row, entryId, [this, request] {
+        showOpenInMenu([this, request] -> std::optional<luciole::Location> {
+          if (!m_page.requestCurrent(request, luciole::ActionScope::Targets)) {
+            return std::nullopt;
+          }
+          const auto* entry = m_page.browser().model().entry(request.targets.front().id);
+          return entry && entry->isFolderLink() ? std::optional(entry->navigationLocation()) : std::nullopt;
+        });
+      });
     } else if (entryId == CopyLocation) {
       m_submenus.attach(row, entryId, [this, request, targets = id.has_value()] {
         showCopyLocationMenu(request, targets);
@@ -446,7 +454,7 @@ void MenuController::openFileMenu(std::optional<luciole::EntryId> id, float x, f
   }
 }
 
-void MenuController::showOpenInMenu(const luciole::ActionRequest& request) {
+void MenuController::showOpenInMenu(std::function<std::optional<luciole::Location>()> resolveTarget) {
   const bool singleWindow = m_page.settings().singleWindow;
   std::vector<ContextMenuControlEntry> entries{
       {.id = NewTab,
@@ -469,24 +477,15 @@ void MenuController::showOpenInMenu(const luciole::ActionRequest& request) {
   }
   m_submenus.show(
       std::move(entries),
-      [this, request](int id) {
-        if (const auto action = luciole::ActionRegistry::fromMenuId(id)) {
-          m_page.dispatchAction(*action, request);
-          return;
+      [this, resolveTarget = std::move(resolveTarget)](int id) {
+        if (auto target = resolveTarget()) {
+          m_page.requestWorkspace(
+              id == NewTab          ? WorkspaceCommand::OpenTab
+                  : id == NewWindow ? WorkspaceCommand::NewWindow
+                                    : WorkspaceCommand::OpenOther,
+              std::move(target), std::nullopt
+          );
         }
-        if (!m_page.requestCurrent(request, luciole::ActionScope::Targets)) {
-          return;
-        }
-        const auto* entry = m_page.browser().model().entry(request.targets.front().id);
-        if (!entry || !entry->isFolderLink()) {
-          return;
-        }
-        m_page.requestWorkspace(
-            id == NewTab          ? WorkspaceCommand::OpenTab
-                : id == NewWindow ? WorkspaceCommand::NewWindow
-                                  : WorkspaceCommand::OpenOther,
-            entry->navigationLocation(), std::nullopt
-        );
       },
       kOpenInSubmenuWidth
   );
@@ -574,43 +573,49 @@ void MenuController::openPlaceMenu(const luciole::Bookmark& bookmark, float x, f
   if (m_page.choosing()) {
     return;
   }
-  std::vector<ContextMenuControlEntry> entries{{.id = 1, .label = i18n::tr("common.open"), .glyph = "folder-open"}};
+  std::vector<ContextMenuControlEntry> entries{
+      {.id = 1, .label = i18n::tr("common.open"), .glyph = "folder-open"}, openInEntry()
+  };
+  const bool pinned = m_pins.contains(bookmark.location);
+  const auto show = [this, location = bookmark.location, pinned, x,
+                     y](std::vector<ContextMenuControlEntry> entries, std::function<void(int)> activate) {
+    showContextMenu(std::move(entries), std::move(activate), {x, y, 1, 1});
+    m_submenus.attach(1, OpenIn, [this, location, pinned] {
+      showOpenInMenu([this, location, pinned] -> std::optional<luciole::Location> {
+        if (pinned && !m_pins.contains(location)) {
+          m_page.actionError(i18n::tr("actions.menu.pin-missing"));
+          return std::nullopt;
+        }
+        return location;
+      });
+    });
+  };
   if (bookmark.location == luciole::Location::recent()) {
     entries.push_back({.label = "", .separator = true});
     entries.push_back({.id = 9, .label = i18n::tr("actions.menu.hide-recent"), .glyph = "eye-off"});
-    showContextMenu(
-        std::move(entries),
-        [this](int action) {
-          if (action == 1) {
-            m_page.browser().open(luciole::Location::recent());
-          } else if (action == 9) {
-            m_preferences.submit({{luciole::BrowserPreference::ShowRecent, false}});
-          }
-        },
-        {x, y, 1, 1}
-    );
+    show(std::move(entries), [this](int action) {
+      if (action == 1) {
+        m_page.browser().open(luciole::Location::recent());
+      } else if (action == 9) {
+        m_preferences.submit({{luciole::BrowserPreference::ShowRecent, false}});
+      }
+    });
     return;
   }
   if (bookmark.location == luciole::Location::network()) {
     entries.push_back({.label = "", .separator = true});
     entries.push_back({.id = 9, .label = i18n::tr("actions.menu.hide-network"), .glyph = "eye-off"});
-    showContextMenu(
-        std::move(entries),
-        [this](int action) {
-          if (action == 1) {
-            m_page.browser().open(luciole::Location::network());
-          } else if (action == 9) {
-            m_preferences.submit({{luciole::BrowserPreference::ShowNetwork, false}});
-          }
-        },
-        {x, y, 1, 1}
-    );
+    show(std::move(entries), [this](int action) {
+      if (action == 1) {
+        m_page.browser().open(luciole::Location::network());
+      } else if (action == 9) {
+        m_preferences.submit({{luciole::BrowserPreference::ShowNetwork, false}});
+      }
+    });
     return;
   }
-  if (!m_pins.contains(bookmark.location)) {
-    showContextMenu(
-        std::move(entries), [this, location = bookmark.location](int) { m_page.browser().open(location); }, {x, y, 1, 1}
-    );
+  if (!pinned) {
+    show(std::move(entries), [this, location = bookmark.location](int) { m_page.browser().open(location); });
     return;
   }
   const auto adjacent = [this, location = bookmark.location](bool previous) -> std::optional<std::size_t> {
@@ -682,47 +687,43 @@ void MenuController::openPlaceMenu(const luciole::Bookmark& bookmark, float x, f
     entries.push_back({.id = 11, .label = i18n::tr("actions.app.disk-usage"), .glyph = "chart-pie"});
   }
   entries.push_back({.id = 5, .label = i18n::tr("common.properties"), .glyph = "info-circle"});
-  showContextMenu(
-      entries,
-      [this, bookmark, adjacent, below](int action) {
-        if (!m_pins.contains(bookmark.location)) {
-          m_page.actionError(i18n::tr("actions.menu.pin-missing"));
-          return;
-        }
-        if (action == 1) {
-          m_page.browser().open(bookmark.location);
-        } else if (action == 2) {
-          m_pins.remove(bookmark.location);
-        } else if (action == 7 && bookmark.location == luciole::Location::trash()) {
-          m_page.dispatchAction(Action::EmptyTrash);
-        } else if (action == 6) {
-          m_renamer.openPlaceRename(bookmark);
-        } else if (action == 8) {
-          m_renamer.openPlaceIconPicker(bookmark);
-        } else if (action == 3 || action == 4) {
-          if (const auto index = adjacent(action == 3)) {
-            m_pins.move(bookmark.location, *index);
-          }
-        } else if (action == 10) {
-          if (const auto target = below()) {
-            m_pins.addSeparator(*target);
-          }
-        } else if (action == 11) {
-          m_page.openDiskUsage(bookmark.location);
-        } else if (action == 5) {
-          luciole::DirectoryEntry entry{
-              .place = bookmark.location,
-              .name = bookmark.label,
-              .type = luciole::FileType::Directory,
-              .size = std::nullopt,
-              .modifiedSeconds = std::nullopt
-          };
-          entry.setDisplayName(bookmark.label);
-          m_properties.show({std::move(entry)}, true);
-        }
-      },
-      {x, y, 1, 1}
-  );
+  show(entries, [this, bookmark, adjacent, below](int action) {
+    if (!m_pins.contains(bookmark.location)) {
+      m_page.actionError(i18n::tr("actions.menu.pin-missing"));
+      return;
+    }
+    if (action == 1) {
+      m_page.browser().open(bookmark.location);
+    } else if (action == 2) {
+      m_pins.remove(bookmark.location);
+    } else if (action == 7 && bookmark.location == luciole::Location::trash()) {
+      m_page.dispatchAction(Action::EmptyTrash);
+    } else if (action == 6) {
+      m_renamer.openPlaceRename(bookmark);
+    } else if (action == 8) {
+      m_renamer.openPlaceIconPicker(bookmark);
+    } else if (action == 3 || action == 4) {
+      if (const auto index = adjacent(action == 3)) {
+        m_pins.move(bookmark.location, *index);
+      }
+    } else if (action == 10) {
+      if (const auto target = below()) {
+        m_pins.addSeparator(*target);
+      }
+    } else if (action == 11) {
+      m_page.openDiskUsage(bookmark.location);
+    } else if (action == 5) {
+      luciole::DirectoryEntry entry{
+          .place = bookmark.location,
+          .name = bookmark.label,
+          .type = luciole::FileType::Directory,
+          .size = std::nullopt,
+          .modifiedSeconds = std::nullopt
+      };
+      entry.setDisplayName(bookmark.label);
+      m_properties.show({std::move(entry)}, true);
+    }
+  });
   if (bookmark.location == luciole::Location::trash() && m_menu) {
     const auto generation = m_page.activePopup().generation();
     const std::weak_ptr<int> lifetime = m_lifetime;

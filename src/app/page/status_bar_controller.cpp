@@ -19,6 +19,19 @@
 #include <utility>
 
 namespace {
+  void showSpinner(Spinner& spinner, bool show) {
+    if (spinner.spinning() == show) {
+      return;
+    }
+    spinner.setVisible(show);
+    spinner.setParticipatesInLayout(show);
+    if (show) {
+      spinner.start();
+    } else {
+      spinner.stop();
+    }
+  }
+
   constexpr float kRevealMs = 160.0F;
   // The hidden tab sits this far below its docked position; the page body clips it.
   constexpr float kRevealSlide = 6.0F;
@@ -59,6 +72,7 @@ std::unique_ptr<Flex> StatusBarController::build() {
        .visible = false,
        .participatesInLayout = false,
        .configure = [](Flex& tab) { tab.setStyleRadii(Radii(Style::radiusMd, Style::radiusMd, 0.0F, 0.0F)); }},
+      ui::spinner({.out = &m_statusSpinner, .spinnerSize = 16.0F, .visible = false, .participatesInLayout = false}),
       ui::row(
           {.align = FlexAlign::Center},
           ui::label(
@@ -98,6 +112,13 @@ std::unique_ptr<Flex> StatusBarController::buildNotice() {
        .gap = Style::spaceSm,
        .padding = Style::spaceLg,
        .flexGrow = 1.0F},
+      ui::spinner(
+          {.out = &m_noticeSpinner,
+           .spinnerSize = 40.0F,
+           .thickness = 3.0F,
+           .visible = false,
+           .participatesInLayout = false}
+      ),
       ui::glyph(
           {.out = &m_noticeGlyph,
            .glyph = "folder-open",
@@ -137,6 +158,14 @@ void StatusBarController::sync(bool miller) {
   }
   const bool refreshing = snapshot.status == luciole::DirectoryStatus::Loading;
   const bool loading = refreshing && (!m_contextLoaded || snapshot.incrementalResults);
+  const bool discovering =
+      loading && snapshot.location && snapshot.location->isNetworkDiscovery() && m_page.browser().searchQuery().empty();
+  const bool empty = model.rows().empty();
+  const bool centerSpinner = discovering && empty && !miller;
+  showSpinner(*m_noticeSpinner, centerSpinner);
+  showSpinner(*m_statusSpinner, discovering && !centerSpinner);
+  m_noticeGlyph->setVisible(!centerSpinner);
+  m_noticeGlyph->setParticipatesInLayout(!centerSpinner);
   const bool alwaysShow = m_page.settings().alwaysShowStatusBar;
   // An action message or failure stands out in its own label; definite failures use the error color.
   std::string message;
@@ -173,8 +202,8 @@ void StatusBarController::sync(bool miller) {
       status += " · " + i18n::trp("status-bar.search.unsearched", static_cast<long>(skipped));
     }
   } else if (loading) {
-    status = snapshot.location && snapshot.location->isNetworkDiscovery() ? i18n::tr("status-bar.network.finding")
-                                                                          : i18n::tr("status-bar.folder.loading");
+    status = discovering ? i18n::tr("status-bar.network.finding") : i18n::tr("status-bar.folder.loading");
+    needed = !centerSpinner || alwaysShow;
   } else if (snapshot.status == luciole::DirectoryStatus::Cancelled) {
     status = i18n::tr("status-bar.folder.loading-stopped");
   } else {
@@ -291,7 +320,6 @@ void StatusBarController::sync(bool miller) {
   m_noticeDetail->setText(notice.detail);
   m_noticeDetail->setVisible(!notice.detail.empty());
   m_noticeDetail->setParticipatesInLayout(!notice.detail.empty());
-  const bool empty = model.rows().empty();
   m_noticeArea->setVisible(empty && !miller);
   m_noticeArea->setParticipatesInLayout(empty && !miller);
 }

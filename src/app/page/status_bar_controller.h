@@ -20,6 +20,7 @@ class Label;
 class PageContext;
 class Renderer;
 class SettingsController;
+class Spinner;
 
 // The status tab docked to the bottom of the page body and the empty-folder notice: the last
 // action message, search and selection summaries, free space, and the notice shown in place of an empty file list.
@@ -72,6 +73,8 @@ private:
   bool m_freeSpaceAvailable = false;
   bool m_needed = false;
   float m_reveal = 0.0F;
+  Spinner* m_noticeSpinner = nullptr;
+  Spinner* m_statusSpinner = nullptr;
   Glyph* m_noticeGlyph = nullptr;
   Label* m_notice = nullptr;
   Label* m_noticeDetail = nullptr;

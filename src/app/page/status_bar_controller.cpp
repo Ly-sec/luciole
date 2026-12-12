@@ -36,7 +36,6 @@ namespace {
   // The hidden tab sits this far below its docked position; the page body clips it.
   constexpr float kRevealSlide = 6.0F;
   constexpr auto kMessageTimeout = std::chrono::seconds(5);
-  constexpr auto kChooserLoadingDelay = std::chrono::milliseconds(200);
 } // namespace
 
 StatusBarController::StatusBarController(
@@ -149,9 +148,7 @@ void StatusBarController::sync(bool miller) {
   const auto& model = browser.model();
   const auto& snapshot = model.snapshot();
   const auto context = browser.contextSerial();
-  const bool openingChooser = m_statusContext == 0 && m_page.choosing();
   if (m_statusContext != context) {
-    m_chooserLoadingDelay.stop();
     m_statusContext = context;
     m_contextLoaded = false;
     m_freeBytes.reset();
@@ -164,13 +161,6 @@ void StatusBarController::sync(bool miller) {
   const bool discovering =
       loading && snapshot.location && snapshot.location->isNetworkDiscovery() && m_page.browser().searchQuery().empty();
   const bool empty = model.rows().empty();
-  // A fast first listing can finish just after the chooser's first frame. Delay
-  // only its loading indicators, keeping the window and its controls available.
-  if (!loading || !empty || discovering || !browser.searchQuery().empty()) {
-    m_chooserLoadingDelay.stop();
-  } else if (openingChooser) {
-    m_chooserLoadingDelay.start(kChooserLoadingDelay, [this] { m_page.requestSync(); });
-  }
   const bool centerSpinner = discovering && empty && !miller;
   showSpinner(*m_noticeSpinner, centerSpinner);
   showSpinner(*m_statusSpinner, discovering && !centerSpinner);
@@ -213,7 +203,7 @@ void StatusBarController::sync(bool miller) {
     }
   } else if (loading) {
     status = discovering ? i18n::tr("status-bar.network.finding") : i18n::tr("status-bar.folder.loading");
-    needed = !m_chooserLoadingDelay.active() && (!centerSpinner || alwaysShow);
+    needed = !centerSpinner || alwaysShow;
   } else if (snapshot.status == luciole::DirectoryStatus::Cancelled) {
     status = i18n::tr("status-bar.folder.loading-stopped");
   } else {
@@ -330,9 +320,8 @@ void StatusBarController::sync(bool miller) {
   m_noticeDetail->setText(notice.detail);
   m_noticeDetail->setVisible(!notice.detail.empty());
   m_noticeDetail->setParticipatesInLayout(!notice.detail.empty());
-  const bool showNotice = empty && !miller && (!m_chooserLoadingDelay.active() || !message.empty());
-  m_noticeArea->setVisible(showNotice);
-  m_noticeArea->setParticipatesInLayout(showNotice);
+  m_noticeArea->setVisible(empty && !miller);
+  m_noticeArea->setParticipatesInLayout(empty && !miller);
 }
 
 void StatusBarController::layout(float paneWidth) {

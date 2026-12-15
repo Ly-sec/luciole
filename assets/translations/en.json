@@ -268,8 +268,7 @@
     "limit": {
       "pages": "The browser-page limit has been reached.",
       "tabs": "Close a tab before opening another.",
-      "tabs-window": "Close a tab before opening another window.",
-      "windows": "The eight-window limit has been reached."
+      "tabs-window": "Close a tab before opening another window."
     },
     "setup": {
       "select-placeholder": "Select…"

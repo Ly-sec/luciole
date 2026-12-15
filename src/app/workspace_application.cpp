@@ -58,6 +58,7 @@ volatile std::sig_atomic_t g_stopRequested = 0;
 
 namespace {
   constexpr const char* kNoTabForWindow = "Close a tab before opening another window."; // check-i18n:ignore-line
+  constexpr const char* kNoPageForWindow = "Too many Luciole pages are open.";          // check-i18n:ignore-line
   constexpr std::array<luciole::KeybindCommand, 9> kSelectTabCommands{
       luciole::KeybindCommand::SelectTab1, luciole::KeybindCommand::SelectTab2, luciole::KeybindCommand::SelectTab3,
       luciole::KeybindCommand::SelectTab4, luciole::KeybindCommand::SelectTab5, luciole::KeybindCommand::SelectTab6,
@@ -264,7 +265,7 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
   }
   const auto window = existing ? existing : newWindow();
   if (!window) {
-    throw std::runtime_error(kNoTabForWindow);
+    throw std::runtime_error(m_pages.size() >= pageLimit ? kNoPageForWindow : kNoTabForWindow);
   }
   auto& host = *m_hosts.at(window);
   luciole::TabId first = 0;
@@ -285,10 +286,9 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
   if (!first) {
     if (!existing) {
       host.surface.close();
+      throw std::runtime_error(kNoTabForWindow);
     }
-    throw std::runtime_error(
-        existing ? "Close a tab before opening another." : kNoTabForWindow
-    ); // check-i18n:ignore-line
+    throw std::runtime_error("Close a tab before opening another.");
   }
   select(window, first);
   if (existing) {
@@ -318,7 +318,7 @@ void WorkspaceApplication::show(const luciole::FileManagerRequest& request) {
   const auto existing = m_defaults.singleWindow ? browsingWindow() : luciole::WindowId{0};
   const auto window = existing ? existing : newWindow();
   if (!window) {
-    throw std::runtime_error(kNoTabForWindow);
+    throw std::runtime_error(m_pages.size() >= pageLimit ? kNoPageForWindow : kNoTabForWindow);
   }
   luciole::TabId first = 0;
   for (auto& [folder, items] : groups) {
@@ -361,7 +361,7 @@ void WorkspaceApplication::choose(
   if (!tab) {
     call->fail();
     host.surface.close();
-    throw std::runtime_error("Too many Luciole pages are open.");
+    throw std::runtime_error(kNoPageForWindow);
   }
   auto footer =
       host.chooser->attach(*m_pages.at(tab), host.surface, host.dispatcher, [&host] { host.surface.close(); });
@@ -1266,6 +1266,10 @@ void WorkspaceApplication::execute(
     }
     break;
   case WorkspaceCommand::NewWindow: {
+    if (m_pages.size() >= pageLimit) {
+      page.workspaceError(i18n::tr("app.limit.pages"));
+      break;
+    }
     // Single-window mode turns an explicit new window into a tab of the current one.
     if (m_defaults.singleWindow) {
       if (!newTab(window, destination ? destination : page.location())) {

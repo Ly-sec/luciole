@@ -21,6 +21,8 @@ The tab bar is shown even with one tab. **Settings → Appearance → Always Sho
 
 You can spread up to 32 open tabs across your windows. At the tab limit, you can still move a tab into its own window.
 
+Each pane uses one of 64 browser pages. Recently closed tabs keep their pages so you can reopen them. If you reach the page limit, press `F3` in a split tab to free a page.
+
 The main menu also ends with **Close Window**.
 
 `Ctrl+T`, the plus button, **New Tab** menu actions, duplicating and reopening always switch to the new tab.
